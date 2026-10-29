@@ -3,28 +3,25 @@ use std::time::Duration;
 
 use eyre::Result;
 use uax25::{
-    Address, Ax25Port, Frame, PortConfig, PortId, SessionEvent, SocketType,
-    dispatcher::{Ax25Dispatcher, DispatcherCommand, LocalAddress},
-    model::{CommandResponse, FrameType, UnnumberedFrame, UnnumberedType},
+    Address, Ax25Port, Ax25Socket, Datagram, PortConfig, PortId, SocketType,
+    dispatcher::Ax25Dispatcher,
 };
 
-fn print_frame(frame: Frame) {
-    print!("{} --> ", frame.source,);
-    for repeater in frame.repeaters {
-        print!("{}:{} --> ", repeater.address, repeater.has_repeated);
-    }
-    println!("{}: ", frame.destination,);
-    match frame.frame {
-        FrameType::Unnumbered(uframe) => {
-            if let UnnumberedType::Ui { pid: _, payload } = uframe.kind {
-                println!(
-                    "payload: {}",
-                    payload.iter().map(|&b| b as char).collect::<String>()
-                )
-            }
-        }
-        frame => println!("{:?}", frame),
-    }
+const PID_NO_LAYER_3: u8 = 0xF0;
+
+fn print_datagram(datagram: &Datagram) {
+    println!(
+        "{} --> {} (pid {:#04x}, port {}): {}",
+        datagram.source,
+        datagram.destination,
+        datagram.pid,
+        datagram.port_id,
+        datagram
+            .payload
+            .iter()
+            .map(|&b| b as char)
+            .collect::<String>()
+    );
 }
 
 #[tokio::main]
@@ -37,7 +34,6 @@ async fn main() -> Result<()> {
         .target(env_logger::Target::Pipe(Box::new(log_file)))
         .init();
 
-    let (frame_in_tx, mut frame_in_rx) = tokio::sync::mpsc::channel(100);
     let (to_dispatcher, dispatcher_rx) = tokio::sync::mpsc::channel(100);
 
     // Spawn the dispatcher
@@ -76,136 +72,70 @@ async fn main() -> Result<()> {
     .await?;
     log::debug!("Created port: {}", tcp_port);
 
-    // Register a session for the serial (VGC-NR76) port
-    let (serial_resp, serial_resp_rx) = tokio::sync::oneshot::channel();
+    let serial_address: Address = "EI4JKB-7".try_into()?;
+    let baofeng_address: Address = "EI4JKB-4".try_into()?;
 
-    to_dispatcher
-        .send(DispatcherCommand::RegisterSession {
-            local: LocalAddress::Any,
-            port: Some(PortId::new("VGC-NR76".to_string())),
-            socket_type: SocketType::Datagram,
-            session_tx: frame_in_tx.clone(),
-            resp: serial_resp,
-        })
+    let serial_socket = Ax25Socket::new(
+        SocketType::Datagram,
+        PID_NO_LAYER_3,
+        to_dispatcher.clone(),
+        100,
+    );
+    serial_socket
+        .bind(
+            serial_address.clone(),
+            Some(PortId::new("VGC-NR76".to_string())),
+        )
         .await?;
-    let serial_session_id = match serial_resp_rx.await? {
-        Ok(session_id) => {
-            log::info!("Registered session with session_id: {session_id}");
-            session_id
-        }
-        Err(e) => {
-            log::error!("Failed to create session: {e}");
-            return Err(e.into());
-        }
-    };
+    log::info!("Bound socket to {serial_address}");
 
-    // Register a session for the Baofeng/Direwolf port
-    let (baofeng_resp, baofeng_resp_rx) = tokio::sync::oneshot::channel();
-
-    to_dispatcher
-        .send(DispatcherCommand::RegisterSession {
-            local: LocalAddress::Any,
-            port: Some(PortId::new("Remote Direwolf".to_string())),
-            socket_type: SocketType::Datagram,
-            session_tx: frame_in_tx,
-            resp: baofeng_resp,
-        })
+    let baofeng_socket = Ax25Socket::new(SocketType::Datagram, PID_NO_LAYER_3, to_dispatcher, 100);
+    baofeng_socket
+        .bind(
+            baofeng_address.clone(),
+            Some(PortId::new("Remote Direwolf".to_string())),
+        )
         .await?;
-
-    let baofeng_session_id = match baofeng_resp_rx.await? {
-        Ok(session_id) => {
-            log::info!("Registered session with session_id: {session_id}");
-            session_id
-        }
-        Err(e) => {
-            log::error!("Failed to create session: {e}");
-            return Err(e.into());
-        }
-    };
-
-    let serial_address = Address::try_from("EI4JKB-7")?;
-    let baofeng_address = Address::try_from("EI4JKB-4")?;
+    log::info!("Bound socket to {baofeng_address}");
 
     let serial_message = "Hello from EI4JKB-7 (VGC-NR76)".to_string();
-    let mut serial_message_interval = tokio::time::interval(Duration::from_secs(30));
+    let mut serial_message_interval = tokio::time::interval(Duration::from_secs(5));
 
     let baofeng_message = "Hello from EI4JKB-4 (Baofeng)".to_string();
-    let mut baofeng_message_interval = tokio::time::interval(Duration::from_secs(30));
+    let mut baofeng_message_interval = tokio::time::interval(Duration::from_secs(8));
 
     loop {
         tokio::select! {
-            frame = frame_in_rx.recv() => {
-                match frame {
-                    Some(SessionEvent::FrameIn(frame)) => {
-                        println!("Received frame:");
-                        print_frame(frame);
-                    }
-                    None => {
-                        log::warn!("Port channel closed, exiting");
-                        break;
-                    }
+            datagram = serial_socket.recvmsg() => {
+                match datagram {
+                    Ok(datagram) => print_datagram(&datagram),
+                    Err(e) => log::warn!("VGC-NR76 socket recvmsg failed: {e}"),
+                }
+            }
+            datagram = baofeng_socket.recvmsg() => {
+                match datagram {
+                    Ok(datagram) => print_datagram(&datagram),
+                    Err(e) => log::warn!("Remote Direwolf socket recvmsg failed: {e}"),
                 }
             }
             _ = serial_message_interval.tick() => {
                 log::debug!("Sending message VGC-NR76 -> Baofeng");
-                let msg = Frame {
-                    source: serial_address.clone(),
-                    destination: baofeng_address.clone(),
-                    repeaters: vec![],
-                    command_response: CommandResponse::Command,
-                    poll_final: false,
-                    frame: FrameType::Unnumbered(UnnumberedFrame {
-                        kind: UnnumberedType::Ui {
-                            pid: 0xF0,
-                            payload: serial_message.clone().into_bytes(),
-                        },
-                    }),
-                };
-                let (resp, resp_rx) = tokio::sync::oneshot::channel();
-                to_dispatcher
-                    .send(DispatcherCommand::FrameOut {
-                        frame: msg,
-                        session_id: serial_session_id,
-                        resp,
-                    })
-                    .await?;
-                match resp_rx.await {
-                    Ok(Ok(())) => log::debug!("Message sent"),
-                    Ok(Err(e)) => log::warn!("Failed to send message: {e}"),
-                    Err(e) => log::warn!("Dispatcher gone before responding to message: {e}"),
+                if let Err(e) = serial_socket
+                    .sendto(baofeng_address.clone(), vec![], serial_message.clone().into_bytes())
+                    .await
+                {
+                    log::warn!("Failed to send message: {e}");
                 }
             }
             _ = baofeng_message_interval.tick() => {
                 log::debug!("Sending message Baofeng -> VGC-NR76");
-                let msg = Frame {
-                    source: baofeng_address.clone(),
-                    destination: serial_address.clone(),
-                    repeaters: vec![],
-                    command_response: CommandResponse::Command,
-                    poll_final: false,
-                    frame: FrameType::Unnumbered(UnnumberedFrame {
-                        kind: UnnumberedType::Ui {
-                            pid: 0xF0,
-                            payload: baofeng_message.clone().into_bytes(),
-                        },
-                    }),
-                };
-                let (resp, resp_rx) = tokio::sync::oneshot::channel();
-                to_dispatcher
-                    .send(DispatcherCommand::FrameOut {
-                        frame: msg,
-                        session_id: baofeng_session_id,
-                        resp,
-                    })
-                    .await?;
-                match resp_rx.await {
-                    Ok(Ok(())) => log::debug!("Message sent"),
-                    Ok(Err(e)) => log::warn!("Failed to send message: {e}"),
-                    Err(e) => log::warn!("Dispatcher gone before responding to message: {e}"),
+                if let Err(e) = baofeng_socket
+                    .sendto(serial_address.clone(), vec![], baofeng_message.clone().into_bytes())
+                    .await
+                {
+                    log::warn!("Failed to send message: {e}");
                 }
             }
         }
     }
-
-    Ok(())
 }

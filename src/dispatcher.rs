@@ -554,7 +554,10 @@ impl Ax25Dispatcher {
                 port_id,
             );
 
-            match session.session_tx.try_send(SessionEvent::FrameIn(frame)) {
+            match session.session_tx.try_send(SessionEvent::FrameIn {
+                frame,
+                port_id: port_id.clone(),
+            }) {
                 Ok(()) => {}
                 Err(mpsc::error::TrySendError::Full(_)) => {
                     log::warn!(

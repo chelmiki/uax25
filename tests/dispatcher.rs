@@ -208,7 +208,13 @@ async fn test_inbound_frame_routing_precedence() {
     // Datagram session (seq_session was still unconnected at the time),
     // and nothing should have reached seq_session.
     match dgram_session_rx.try_recv() {
-        Ok(SessionEvent::FrameIn(received_frame)) => assert_eq!(received_frame, frame),
+        Ok(SessionEvent::FrameIn {
+            frame: received_frame,
+            port_id: received_port_id,
+        }) => {
+            assert_eq!(received_frame, frame);
+            assert_eq!(received_port_id, port_id);
+        }
         _ => panic!("expected SessionEvent::FrameIn"),
     }
     assert!(seq_session_rx.try_recv().is_err());
@@ -220,7 +226,13 @@ async fn test_inbound_frame_routing_precedence() {
     dispatcher.frame_in(frame.clone(), port_id.clone()).await;
 
     match seq_session_rx.recv().await {
-        Some(SessionEvent::FrameIn(received_frame)) => assert_eq!(received_frame, frame),
+        Some(SessionEvent::FrameIn {
+            frame: received_frame,
+            port_id: received_port_id,
+        }) => {
+            assert_eq!(received_frame, frame);
+            assert_eq!(received_port_id, port_id);
+        }
         _ => panic!("expected SessionEvent::FrameIn"),
     }
     assert!(dgram_session_rx.try_recv().is_err());
@@ -242,10 +254,16 @@ async fn test_inbound_frame_routing_precedence() {
             },
         }),
     };
-    dispatcher.frame_in(frame.clone(), port_id).await;
+    dispatcher.frame_in(frame.clone(), port_id.clone()).await;
 
     match dgram_session_rx.recv().await {
-        Some(SessionEvent::FrameIn(received_frame)) => assert_eq!(received_frame, frame),
+        Some(SessionEvent::FrameIn {
+            frame: received_frame,
+            port_id: received_port_id,
+        }) => {
+            assert_eq!(received_frame, frame);
+            assert_eq!(received_port_id, port_id);
+        }
         _ => panic!("expected SessionEvent::FrameIn"),
     }
     assert!(seq_session_rx.try_recv().is_err());

@@ -7,4 +7,4 @@ pub mod session;
 pub use kiss::{KissDecoder, KissEncoder, KissTncCmd};
 pub use model::{Address, CommandResponse, Digipeater, Frame, PortId, SocketType};
 pub use port::{Ax25Port, PortConfig};
-pub use session::SessionEvent;
+pub use session::{Ax25Socket, Datagram, SessionEvent};
