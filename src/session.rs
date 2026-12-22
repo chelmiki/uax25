@@ -100,9 +100,9 @@ pub enum SessionEvent {
     },
 }
 
+#[derive(Clone)]
 pub struct Ax25Socket {
     event_tx: tokio::sync::mpsc::Sender<SessionEvent>,
-    _join: tokio::task::JoinHandle<()>,
 }
 
 impl Ax25Socket {
@@ -121,11 +121,8 @@ impl Ax25Socket {
             pid,
             RX_BUF_SIZE,
         );
-        let join = tokio::spawn(async move { socket.run().await });
-        Self {
-            event_tx,
-            _join: join,
-        }
+        tokio::spawn(async move { socket.run().await });
+        Self { event_tx }
     }
 
     pub async fn bind(&self, address: Address, port: Option<PortId>) -> Result<()> {

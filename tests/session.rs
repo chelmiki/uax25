@@ -223,6 +223,46 @@ async fn test_sendto_does_not_require_connect_and_rejects_too_many_digipeaters()
 }
 
 #[tokio::test]
+async fn test_sendto_does_not_disturb_the_connected_remote() {
+    let dispatcher = TestDispatcher::spawn();
+    let port_id = PortId::new("vhf".to_string());
+    let address: Address = "EI4JKB-7".try_into().unwrap();
+    let mut port_rx = dispatcher
+        .register_port(port_id.clone(), address.clone())
+        .await;
+
+    let socket = Ax25Socket::new(
+        SocketType::Datagram,
+        PID_NO_LAYER_3,
+        dispatcher.sender(),
+        10,
+    );
+    socket.bind(address, Some(port_id)).await.unwrap();
+
+    let connected_remote: Address = "N0CALL-1".try_into().unwrap();
+    socket
+        .connect(connected_remote.clone(), vec![])
+        .await
+        .unwrap();
+
+    // A one-off sendto() to a different peer must not overwrite the
+    // remote/digipeater path connect() established.
+    let other_dest: Address = "N1CALL-2".try_into().unwrap();
+    socket
+        .sendto(other_dest.clone(), vec![], b"one-off".to_vec())
+        .await
+        .unwrap();
+    let frame = port_rx.recv().await.unwrap();
+    assert_eq!(frame.destination, other_dest);
+
+    // sendmsg() afterwards must still target the address connect() set,
+    // not the one from the intervening sendto().
+    socket.sendmsg(b"to connected peer".to_vec()).await.unwrap();
+    let frame = port_rx.recv().await.unwrap();
+    assert_eq!(frame.destination, connected_remote);
+}
+
+#[tokio::test]
 async fn test_recvmsg_blocks_until_a_frame_arrives() {
     let dispatcher = TestDispatcher::spawn();
     let port_id = PortId::new("vhf".to_string());
@@ -247,7 +287,7 @@ async fn test_recvmsg_blocks_until_a_frame_arrives() {
     let recv_task = tokio::spawn(async move { recv_socket.recvmsg().await });
 
     // Give the recvmsg() call a chance to register as a pending reader
-    // before the frame arrives, exercising the no-data-yet/blocking path
+    // before the frame arrives, exercising the blocking path
     // rather than the already-buffered one.
     yield_a_bit().await;
 

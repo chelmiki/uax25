@@ -1,0 +1,194 @@
+syntax = "proto3";
+
+package uax25.v1;
+
+// uax25d's IPC interface: a gRPC for opening an AX.25 socket and driving
+// it through bind()/connect()/sendto()/recv().
+//
+// Session is the only RPC: one bidirectional stream per logical socket.
+// The expected message sequence on a stream is:
+//
+//   Socket (exactly once, first)
+//   Bind   (exactly once, next)
+//   then any number of, in any order:
+//     Connect, SendMsg, SendTo, RecvMsg, TryRecvMsg, Close
+//
+// Socket fixes this socket's type (DATAGRAM/SEQ_PACKET) and AX.25 PID for
+// the stream's lifetime; Bind claims a local callsign-SSID, that must be
+// associated with a port. Bind will fail if the callsign is not associated
+// with any port. Bind requires the port to dissambiguate when the same
+// callsign is associated to multiple ports.
+//
+// There's no server-initiated push: RecvMsg blocks until a datagram is
+// available and must be re-sent after every response to keep receiving;
+// TryRecvMsg is its non-blocking counterpart.
+//
+// Dropping the stream without sending Close is fine, the daemon
+// deregisters the session.
+
+message Empty {}
+
+enum ErrorCode {
+  ERROR_CODE_UNSPECIFIED = 0;
+  NO_PORT_FOR_ADDRESS = 1;
+  AMBIGUOUS_PORT = 2;
+  SESSION_NOT_FOUND = 3;      // Bind/Connect/SendMsg/etc sent before
+			      // Socket, before a successful Bind or
+			      // after Close
+  PORT_DOWN = 4;
+  PORT_BUSY = 5;
+  PAYLOAD_TOO_LARGE = 6;      // payload exceeds the port's paclen
+  TOO_MANY_DIGIPEATERS = 7;   // AX.25 caps a repeater path at 8
+  INTERNAL = 8;
+  INVALID_ADDRESS = 9;        // malformed callsign-SSID string
+  ADDRESS_IN_USE = 10;        // (port, local, remote) already claimed by another session
+  REMOTE_NOT_SET = 11;        // SendMsg sent before a successful Connect
+  PORT_NOT_FOUND = 12;        // Bind named an explicit port that doesn't exist or doesn't match the address
+  SOCKET_ALREADY_CREATED = 13; // Socket sent more than once on this stream
+  INVALID_ARGUMENT = 14; // malformed request field, e.g. SocketRequest.pid out of range (0-255)
+}
+
+message Error {
+  ErrorCode code = 1;
+  string message = 2;
+}
+
+message Digipeater {
+  string address = 1;
+  bool has_repeated = 2; // meaningful inbound only; ignored if set outbound
+}
+
+message Datagram {
+  string source = 1;
+  string destination = 2;
+  repeated Digipeater digipeaters = 3; // path actually traveled
+  string port_id = 4;
+  uint32 pid = 5;
+  bytes payload = 6;
+}
+
+message ClientMessage {
+  oneof body {
+    SocketRequest socket = 1;
+    BindRequest bind = 2;
+    ConnectRequest connect = 3;
+    SendMsgRequest send_msg = 4;
+    SendToRequest send_to = 5;
+    RecvMsgRequest recv_msg = 6;
+    TryRecvMsgRequest try_recv_msg = 7;
+    CloseRequest close = 8;
+  }
+}
+
+message ServerMessage {
+  oneof body {
+    SocketResponse socket = 1;
+    BindResponse bind = 2;
+    ConnectResponse connect = 3;
+    SendMsgResponse send_msg = 4;
+    SendToResponse send_to = 5;
+    RecvMsgResponse recv_msg = 6;
+    TryRecvMsgResponse try_recv_msg = 7;
+    CloseResponse close = 8;
+  }
+}
+
+enum SocketType {
+  SOCKET_TYPE_UNSPECIFIED = 0;
+  DATAGRAM = 1;
+  // Accepted, but connected-mode (I-frames, sequencing, retransmission) isn't
+  // implemented yet - currently behaves identically to DATAGRAM.
+  SEQ_PACKET = 2;
+}
+
+// Must be the first message sent on this stream; fixes this socket's type
+// and PID for the stream's lifetime. Sending it more than once fails with
+// SOCKET_ALREADY_CREATED.
+message SocketRequest {
+  SocketType sock_type = 1; // defaults to DATAGRAM if unspecified
+  uint32 pid = 2;           // AX.25 protocol ID for outgoing UI frames, 0-255
+}
+message SocketResponse {
+  oneof result {
+    Empty ok = 1;
+    Error error = 2;
+  }
+}
+
+message BindRequest {
+  string address = 1;        // e.g. "EI4JKB-7"
+  optional string port = 2;  // port name; required only to disambiguate
+}
+message BindResponse {
+  oneof result {
+    Empty ok = 1;
+    Error error = 2;
+  }
+}
+
+message ConnectRequest {
+  string remote = 1;
+  repeated Digipeater digipeaters = 2; // path for this connection's lifetime, max 8
+}
+message ConnectResponse {
+  oneof result {
+    Empty ok = 1;
+    Error error = 2;
+  }
+}
+
+message SendMsgRequest {
+  bytes data = 1; // uses the remote/path already fixed by Connect
+}
+message SendMsgResponse {
+  oneof result {
+    Empty ok = 1;
+    Error error = 2;
+  }
+}
+
+message SendToRequest {
+  string dest = 1;
+  repeated Digipeater digipeaters = 2; // path for this one UI frame, max 8
+  bytes data = 3;
+}
+message SendToResponse {
+  oneof result {
+    Empty ok = 1;
+    Error error = 2;
+  }
+}
+
+// Blocks until a datagram is available. Like a kernel socket's recv(), the
+// daemon doesn't push further datagrams on its own; send another
+// RecvMsgRequest after each response to keep receiving.
+message RecvMsgRequest {}
+message RecvMsgResponse {
+  oneof result {
+    Datagram datagram = 1;
+    Error error = 2;
+  }
+}
+
+// Non-blocking variant of RecvMsg: returns immediately with no_data if
+// nothing is buffered, rather than waiting for the next frame to arrive.
+message TryRecvMsgRequest {}
+message TryRecvMsgResponse {
+  oneof result {
+    Datagram datagram = 1;
+    Empty no_data = 2;
+    Error error = 3;
+  }
+}
+
+message CloseRequest {}
+message CloseResponse {
+  oneof result {
+    Empty ok = 1;
+    Error error = 2;
+  }
+}
+
+service Ax25Daemon {
+  rpc Session(stream ClientMessage) returns (stream ServerMessage);
+}

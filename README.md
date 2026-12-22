@@ -21,20 +21,17 @@ The "Remote Direwolf" port expects something speaking KISS-over-TCP at `127.0.0.
 Run it:
 ```
 RUST_LOG=debug ./target/debug/uax25
-
-❯ RUST_LOG=debug ./target/debug/uax25
-EI4JKB-4 --> EI4JKB-7 (pid 0xf0, port VGC-NR76): Hello from EI4JKB-4 (Baofeng)
-EI4JKB-7 --> EI4JKB-4 (pid 0xf0, port Remote Direwolf): Hello from EI4JKB-7 (VGC
-EI4JKB-4 --> EI4JKB-7 (pid 0xf0, port VGC-NR76): Hello from EI4JKB-4 (Baofeng)
-EI4JKB-7 --> EI4JKB-4 (pid 0xf0, port Remote Direwolf): Hello from EI4JKB-7 (VGC
-EI4JKB-4 --> EI4JKB-7 (pid 0xf0, port VGC-NR76): Hello from EI4JKB-4 (Baofeng)
-EI4JKB-7 --> EI4JKB-4 (pid 0xf0, port Remote Direwolf): Hello from EI4JKB-7 (VGC
-EI4JKB-7 --> EI4JKB-4 (pid 0xf0, port Remote Direwolf): Hello from EI4JKB-7 (VGC
-EI4JKB-4 --> EI4JKB-7 (pid 0xf0, port VGC-NR76): Hello from EI4JKB-4 (Baofeng)
-EI4JKB-7 --> EI4JKB-4 (pid 0xf0, port Remote Direwolf): Hello from EI4JKB-7 (VGC-NR76)
-EI4JKB-7 --> EI4JKB-4 (pid 0xf0, port Remote Direwolf): Hello from EI4JKB-7 (VGC-NR76)
+```
 
 ```
+./target/debug/pingpong EI4JKB-7 EI5JKB-4 --message "Hello from VGC-NR76" --interval 7
+```
+
+```
+./target/debug/pingpong EI4JKB-4 EI5JKB-7 --message "Hello from Baofeng" --interval 11
+```
+
+
 
 ## What I would like this package to be
 

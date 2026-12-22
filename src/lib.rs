@@ -1,9 +1,11 @@
 pub mod dispatcher;
+pub mod ipc;
 pub mod kiss;
 pub mod model;
 pub mod parser;
 pub mod port;
 pub mod session;
+pub use ipc::Ax25IpcService;
 pub use kiss::{KissDecoder, KissEncoder, KissTncCmd};
 pub use model::{Address, CommandResponse, Digipeater, Frame, PortId, SocketType};
 pub use port::{Ax25Port, PortConfig};
