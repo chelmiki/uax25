@@ -19,6 +19,13 @@ impl fmt::Display for Address {
     }
 }
 
+impl std::str::FromStr for Address {
+    type Err = eyre::Report;
+    fn from_str(call: &str) -> eyre::Result<Address> {
+        Address::try_from(call)
+    }
+}
+
 impl std::convert::TryFrom<&str> for Address {
     type Error = eyre::Report;
     fn try_from(call: &str) -> eyre::Result<Address> {
